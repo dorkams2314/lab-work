@@ -1,4 +1,8 @@
-import { Fragment, useEffect, useState } from 'react'
+import { Fragment, useContext, useEffect, useState } from 'react'
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { AccountForm, Dashboard } from './Account.jsx'
+import { requestAccount } from './account-api.js'
+import { CartContext, ThemeContext, formatPrice } from './shop.js'
 import ProductCard from './ProductCard.jsx'
 import './App.css'
 
@@ -140,62 +144,152 @@ function FeaturedProduct() {
 	)
 }
 
-function App() {
-	const [quantities, setQuantities] = useState({})
-	const totalQuantity = Object.values(quantities).reduce((total, quantity) => total + quantity, 0)
+function Catalog() {
+	const { quantities, addToCart } = useContext(CartContext)
+	const navigate = useNavigate()
 
-	function addToCart(id) {
-		setQuantities((current) => ({
-			...current,
-			[id]: (current[id] ?? 0) + 1,
-		}))
-	}
+	return (
+		<>
+		<section className="hero" aria-labelledby="hero-title">
+			<div className="hero-copy">
+				<p className="eyebrow"><span aria-hidden="true" /> Коллекция ретротехники</p>
+				<h1 id="hero-title">REPLAY<span>.</span></h1>
+				<p className="hero-description">Кассеты, картриджи и прозрачный пластик.</p>
+				<a className="hero-link" href="#catalog">Смотреть каталог <span aria-hidden="true">↘</span></a>
+			</div>
+
+			<FeaturedProduct />
+		</section>
+
+		<section className="catalog" id="catalog" aria-labelledby="catalog-title">
+			<div className="catalog-heading">
+				<h2 id="catalog-title">Каталог</h2>
+				<p>{products.length} товаров</p>
+			</div>
+
+			<div className="product-grid">
+				{products.map((product) => (
+					<ProductCard
+						key={product.id}
+						{...product}
+						quantity={quantities[product.id] ?? 0}
+						onAdd={() => {
+						addToCart(product.id)
+						navigate('/cart')
+					}}
+					/>
+				))}
+			</div>
+		</section>
+		</>
+	)
+}
+
+function CartPage() {
+	const { lines, totalPrice, removeFromCart } = useContext(CartContext)
+
+	return (
+		<section className="route-page" aria-labelledby="cart-title">
+			<div className="route-heading">
+				<h1 id="cart-title">Корзина</h1>
+				<Link to="/">Продолжить покупки ↗</Link>
+			</div>
+
+			{lines.length ? (
+				<>
+					<ul className="cart-list">
+						{lines.map(({ id, name, image, price, quantity }) => (
+							<li key={id} className="cart-line">
+								<div className={`cart-photo product-photo--${id}`}>
+									<img src={`${import.meta.env.BASE_URL}products/${image}.webp`} alt="" width="100" height="80" />
+								</div>
+								<div>
+									<h2>{name}</h2>
+									<p>{quantity} шт. × {formatPrice(price)}</p>
+								</div>
+								<strong>{formatPrice(price * quantity)}</strong>
+								<button type="button" className="quiet-button" onClick={() => removeFromCart(id)} aria-label={`Удалить ${name}`}>
+									Удалить
+								</button>
+							</li>
+						))}
+					</ul>
+					<div className="cart-total"><span>Итого</span><strong aria-live="polite">{formatPrice(totalPrice)}</strong></div>
+				</>
+			) : (
+				<div className="empty-cart">
+					<p>В корзине пока ничего нет.</p>
+					<Link className="action-button" to="/">Перейти в каталог</Link>
+				</div>
+			)}
+		</section>
+	)
+}
+
+function SiteHeader({ account }) {
+	const { totalQuantity } = useContext(CartContext)
+	const { theme, toggleTheme } = useContext(ThemeContext)
+
+	return (
+		<header className="masthead">
+			<Link className="wordmark" to="/" aria-label="Replay, начало страницы">
+				<span className="wordmark-icon" aria-hidden="true">◀◀</span>
+				REPLAY
+			</Link>
+			<nav className="site-nav" aria-label="Основное меню">
+				<NavLink to="/" end>Каталог</NavLink>
+				<NavLink className="cart" to="/cart">
+					Корзина <output aria-label="Всего товаров в корзине">{totalQuantity}</output>
+				</NavLink>
+				{account ? (
+					<NavLink to="/dashboard">Кабинет</NavLink>
+				) : (
+					<>
+						<NavLink to="/login">Вход</NavLink>
+						<NavLink to="/register">Регистрация</NavLink>
+					</>
+				)}
+			</nav>
+			<button className="quiet-button theme-button" type="button" aria-pressed={theme === 'dark'} onClick={toggleTheme}>
+				<span aria-hidden="true">{theme === 'dark' ? '☾' : '☀'}</span> <span>Тёмная тема</span>
+			</button>
+		</header>
+	)
+}
+
+function Shop() {
+	const [account, setAccount] = useState(undefined)
+	const { pathname } = useLocation()
+
+	useEffect(() => {
+		window.scrollTo({ top: 0, behavior: 'instant' })
+	}, [pathname])
+
+	useEffect(() => {
+		const controller = new AbortController()
+
+		requestAccount('session', undefined, controller.signal)
+			.then(setAccount)
+			.catch(() => {
+				if (!controller.signal.aborted) setAccount(null)
+			})
+
+		return () => controller.abort()
+	}, [])
 
 	return (
 		<div className="shell">
-			<header className="masthead">
-				<a className="wordmark" href="#" aria-label="Replay, начало страницы">
-					<span className="wordmark-icon" aria-hidden="true">◀◀</span>
-					REPLAY
-				</a>
-				<a className="catalog-link" href="#catalog">Каталог</a>
-				<div className="cart">
-					Корзина
-					<output aria-label="Всего товаров в корзине">{totalQuantity}</output>
-				</div>
-			</header>
-
+			<SiteHeader account={account} />
 			<main>
-				<section className="hero" aria-labelledby="hero-title">
-					<div className="hero-copy">
-						<p className="eyebrow"><span aria-hidden="true" /> Коллекция ретротехники</p>
-						<h1 id="hero-title">REPLAY<span>.</span></h1>
-						<p className="hero-description">Кассеты, картриджи и прозрачный пластик.</p>
-						<a className="hero-link" href="#catalog">Смотреть каталог <span aria-hidden="true">↘</span></a>
-					</div>
-
-					<FeaturedProduct />
-				</section>
-
-				<section className="catalog" id="catalog" aria-labelledby="catalog-title">
-					<div className="catalog-heading">
-						<h2 id="catalog-title">Каталог</h2>
-						<p>{products.length} товаров</p>
-					</div>
-
-					<div className="product-grid">
-						{products.map((product) => (
-							<ProductCard
-								key={product.id}
-								{...product}
-								quantity={quantities[product.id] ?? 0}
-								onAdd={() => addToCart(product.id)}
-							/>
-						))}
-					</div>
-				</section>
+				<Routes>
+					<Route path="/" element={<Catalog />} />
+					<Route path="/cart" element={<CartPage />} />
+					<Route path="/login" element={account === undefined ? <p role="status">Проверяем сеанс…</p> : <AccountForm key="login" account={account} onSignIn={setAccount} />} />
+					<Route path="/register" element={account === undefined ? <p role="status">Проверяем сеанс…</p> : <AccountForm key="register" register account={account} onSignIn={setAccount} />} />
+					<Route path="/dashboard" element={<Dashboard account={account} onSignOut={setAccount} />} />
+					<Route path="*" element={<div className="route-page"><h1>Страница не найдена</h1><Link to="/">В каталог ↗</Link></div>} />
+				</Routes>
 			</main>
-
 			<footer className="footer">
 				<span>◀◀ REPLAY</span>
 				<a href="#">Наверх ↑</a>
@@ -204,4 +298,50 @@ function App() {
 	)
 }
 
-export default App
+export default function App() {
+	const [quantities, setQuantities] = useState({})
+	const [theme, setTheme] = useState(() => {
+		try {
+			return localStorage.getItem('replay:theme') === 'dark' ? 'dark' : 'light'
+		} catch {
+			return 'light'
+		}
+	})
+
+	useEffect(() => {
+		document.documentElement.dataset.theme = theme
+
+		try {
+			localStorage.setItem('replay:theme', theme)
+		} catch {
+			// the active theme works without storage
+		}
+	}, [theme])
+
+	const lines = products
+		.filter(({ id }) => quantities[id] > 0)
+		.map((product) => ({ ...product, quantity: quantities[product.id] }))
+	const totalQuantity = lines.reduce((total, { quantity }) => total + quantity, 0)
+	const totalPrice = lines.reduce((total, { price, quantity }) => total + price * quantity, 0)
+
+	function addToCart(id) {
+		setQuantities((current) => ({
+			...current,
+			[id]: (current[id] ?? 0) + 1,
+		}))
+	}
+
+	function removeFromCart(id) {
+		setQuantities(({ [id]: _removed, ...remaining }) => remaining)
+	}
+
+	return (
+		<BrowserRouter>
+			<ThemeContext value={{ theme, toggleTheme: () => setTheme((current) => current === 'light' ? 'dark' : 'light') }}>
+				<CartContext value={{ quantities, lines, totalQuantity, totalPrice, addToCart, removeFromCart }}>
+					<Shop />
+				</CartContext>
+			</ThemeContext>
+		</BrowserRouter>
+	)
+}

@@ -1,8 +1,4 @@
-const priceFormatter = new Intl.NumberFormat('ru-RU', {
-	style: 'currency',
-	currency: 'RUB',
-	maximumFractionDigits: 0,
-})
+import { formatPrice } from './shop.js'
 
 export default function ProductCard({ id, name, category, price, image, quantity, onAdd }) {
 	return (
@@ -14,11 +10,11 @@ export default function ProductCard({ id, name, category, price, image, quantity
 			<div className="product-details">
 				<p className="product-category">{category}</p>
 				<h3 id={`product-${id}`}>{name}</h3>
-				<p className="product-price">{priceFormatter.format(price)}</p>
+				<p className="product-price">{formatPrice(price)}</p>
 
 				<div className="product-actions">
 					<button type="button" onClick={onAdd} aria-label={`Добавить в корзину: ${name}`}>
-						<span aria-hidden="true">+</span> Добавить в корзину
+						<span aria-hidden="true">+</span> В корзину
 					</button>
 					<output aria-label={`В корзине: ${name}`}>{quantity}</output>
 				</div>

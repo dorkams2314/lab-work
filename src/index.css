@@ -1,14 +1,31 @@
 :root {
 	font-family: Arial, Helvetica, sans-serif;
-	color: #181a24;
+	color: var(--ink);
 	color-scheme: only light;
-	background: #f4f2e9;
+	background: var(--page);
 	font-synthesis: none;
 	text-rendering: optimizeLegibility;
 	-webkit-font-smoothing: antialiased;
+	--ink: #181a24;
+	--page: #f4f2e9;
+	--surface: #fcfaf2;
+	--muted: #53546a;
+	--button-text: #fff;
+	--error: #a21b29;
 	--blue: #252ddb;
 	--lime: #e7f749;
 	--mono: 'Courier New', monospace;
+}
+
+:root[data-theme='dark'] {
+	color-scheme: dark;
+	--ink: #f4f2e9;
+	--page: #151621;
+	--surface: #222437;
+	--muted: #bdc1d7;
+	--button-text: #101126;
+	--error: #ff9ca7;
+	--blue: #a4acff;
 }
 
 * {

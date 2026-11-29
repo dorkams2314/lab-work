@@ -1,11 +1,13 @@
 # Replay
 
-A React mini-app for Lab 1. Browse five retro devices and add them to the cart. Each card shows its own quantity, and the header shows the total.
+A React SPA for Labs 1 and 2. Browse five retro devices, manage the cart, and switch between light and dark themes. Register an account to access the dashboard.
 
 ```sh
 npm install
 npm run dev
 ```
+
+Use Node.js 22.22 or newer. The local authentication API runs with both `npm run dev` and `npm run preview`. By default it stores accounts and sessions in the ignored `.replay-data/` directory.
 
 ## Product photos
 

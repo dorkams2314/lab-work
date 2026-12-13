@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -38,14 +39,12 @@ app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseRateLimiter();
 
-app.MapGet("/api/services", () => Results.Ok(store.ListServices()));
-
-var auth = app.MapGroup("/api/auth").AddEndpointFilter(async (context, next) =>
+var api = app.MapGroup("/api").AddEndpointFilter(async (context, next) =>
 {
 	var request = context.HttpContext.Request;
 	context.HttpContext.Response.Headers.CacheControl = "no-store";
 
-	if (HttpMethods.IsPost(request.Method) &&
+	if (!HttpMethods.IsGet(request.Method) &&
 		(!request.HasJsonContentType() || request.Headers["Sec-Fetch-Site"] == "cross-site"))
 	{
 		return Results.Json(new { error = "Неподдерживаемый запрос." }, statusCode: 415);
@@ -54,16 +53,127 @@ var auth = app.MapGroup("/api/auth").AddEndpointFilter(async (context, next) =>
 	return await next(context);
 });
 
+api.MapGet("/services", () => Results.Ok(store.ListServices()));
+api.MapGet("/services/{slug}/reviews", (string slug) => Results.Ok(store.ListReviews(slug)));
+
+var auth = api.MapGroup("/auth");
+var customer = api.MapGroup("").AddEndpointFilter(async (context, next) =>
+{
+	var http = context.HttpContext;
+	var token = ReadToken(http);
+	var session = token is null ? null : store.FindSession(token, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+	if (session is null)
+	{
+		return Results.Json(new { error = "Войдите в аккаунт." }, statusCode: 401);
+	}
+
+	http.Items[typeof(Session)] = session;
+	return await next(context);
+});
+
+customer.MapGet("/cart", (HttpContext context) => CartResponse(context));
+customer.MapPost("/cart/add", (ServiceSelection input, HttpContext context) =>
+{
+	if (input.Slug is not { Length: > 0 and <= 100 }) return BadRequest("Выберите услугу.");
+
+	return store.AddToCart(Current(context).UserId, input.Slug)
+		? CartResponse(context)
+		: Results.Conflict(new { error = "Услуга недоступна или достигнут предел количества." });
+});
+customer.MapPost("/cart/remove", (ServiceSelection input, HttpContext context) =>
+{
+	if (input.Slug is not { Length: > 0 and <= 100 }) return BadRequest("Выберите услугу.");
+
+	store.RemoveFromCart(Current(context).UserId, input.Slug);
+	return CartResponse(context);
+});
+customer.MapPost("/orders", (Delivery input, HttpContext context) =>
+{
+	var address = input.Address?.Trim();
+	if (address is not { Length: >= 5 and <= 300 } || input.RequestKey == Guid.Empty)
+	{
+		return BadRequest("Укажите полный адрес доставки.");
+	}
+
+	if (!DateOnly.TryParseExact(input.DeliveryDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+		DateTimeStyles.None, out var date) || date < Today())
+	{
+		return BadRequest("Дата доставки должна быть сегодня или позже.");
+	}
+
+	var reference = store.Checkout(Current(context).UserId, address, date, input.RequestKey);
+	return reference is null
+		? Results.Conflict(new { error = "Корзина пуста." })
+		: Results.Json(new { reference }, statusCode: 201);
+});
+customer.MapGet("/orders", (HttpContext context) => Results.Ok(store.ListOrders(Current(context).UserId)));
+
+customer.MapPost("/services/{slug}/reviews", (string slug, ReviewInput input, HttpContext context) =>
+{
+	var comment = input.Comment?.Trim();
+	if (input.Rating is < 1 or > 5 || comment is not { Length: >= 3 and <= 1200 })
+	{
+		return BadRequest("Выберите оценку от 1 до 5 и напишите от 3 до 1200 символов.");
+	}
+
+	return store.AddReview(Current(context).UserId, slug, input.Rating, comment)
+		? Results.Json(store.ListReviews(slug), statusCode: 201)
+		: Results.NotFound(new { error = "Услуга не найдена." });
+});
+customer.MapPut("/profile", (ProfileInput input, HttpContext context) =>
+{
+	var email = NormalizeEmail(input.Email);
+	var name = input.FullName?.Trim();
+	var phone = input.Phone?.Trim();
+	var address = input.DefaultAddress?.Trim() ?? "";
+
+	if (email is null || !ValidContact(name, phone) || address.Length > 300)
+	{
+		return BadRequest("Проверьте имя, email, телефон и адрес.");
+	}
+
+	if (!store.UpdateProfile(Current(context).UserId, email, name!, phone!, address))
+	{
+		return Results.Conflict(new { error = "Этот email уже используется." });
+	}
+
+	var session = store.FindSession(ReadToken(context)!, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+	return session is null ? Results.Unauthorized() : Results.Ok(new { user = session.Profile });
+});
+customer.MapPost("/profile/password", (PasswordInput input, HttpContext context) =>
+{
+	if (!ValidPassword(input.CurrentPassword) || !ValidPassword(input.NewPassword) ||
+		input.CurrentPassword == input.NewPassword)
+	{
+		return BadRequest("Введите текущий и новый пароль. Новый пароль должен отличаться от текущего.");
+	}
+
+	var session = Current(context);
+	var account = store.FindAccount(session.Profile.Email);
+	if (account is null || account.Id != session.UserId ||
+		VerifyPassword(account, session.Profile.Email, input.CurrentPassword!) == PasswordVerificationResult.Failed)
+	{
+		return BadRequest("Текущий пароль неверен.");
+	}
+
+	return store.ChangePassword(account, passwords.HashPassword(account.Email, input.NewPassword!), ReadToken(context)!)
+		? Results.Ok(new { changed = true })
+		: Results.Conflict(new { error = "Пароль уже изменился. Обновите страницу." });
+}).RequireRateLimiting("credentials");
+
 auth.MapPost("/register", (Credentials credentials, HttpContext context) =>
 {
-	var email = NormalizeEmail(credentials);
-	if (email is null)
+	var email = NormalizeEmail(credentials.Email);
+	var name = credentials.FullName?.Trim();
+	var phone = credentials.Phone?.Trim();
+	if (email is null || !ValidPassword(credentials.Password) || !ValidContact(name, phone))
 	{
-		return InvalidCredentials();
+		return BadRequest("Укажите имя, корректный email, телефон и пароль от 8 до 128 символов.");
 	}
 
 	var hash = passwords.HashPassword(email, credentials.Password!);
-	if (!store.Register(email, hash))
+	if (!store.Register(email, hash, name!, phone!))
 	{
 		return Results.Conflict(new { error = "Аккаунт с таким email уже существует." });
 	}
@@ -74,17 +184,15 @@ auth.MapPost("/register", (Credentials credentials, HttpContext context) =>
 
 auth.MapPost("/login", (Credentials credentials, HttpContext context) =>
 {
-	var email = NormalizeEmail(credentials);
-	if (email is null)
+	var email = NormalizeEmail(credentials.Email);
+	if (email is null || !ValidPassword(credentials.Password))
 	{
-		return InvalidCredentials();
+		return BadRequest("Укажите корректный email и пароль длиной от 8 до 128 символов.");
 	}
 
 	var account = store.FindAccount(email);
 	var password = credentials.Password!;
-	var verification = account?.LegacySalt is { } salt
-		? VerifyLegacy(password, salt, account.PasswordHash)
-		: passwords.VerifyHashedPassword(email, account?.PasswordHash ?? dummyPassword, password);
+	var verification = VerifyPassword(account, email, password);
 
 	if (account is null || verification == PasswordVerificationResult.Failed)
 	{
@@ -102,7 +210,7 @@ auth.MapPost("/login", (Credentials credentials, HttpContext context) =>
 auth.MapGet("/session", (HttpContext context) =>
 {
 	var token = ReadToken(context);
-	var user = token is null ? null : store.FindSession(token, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+	var user = token is null ? null : store.FindSession(token, DateTimeOffset.UtcNow.ToUnixTimeSeconds())?.Profile;
 
 	return Results.Json(new { user }, statusCode: user is null ? 401 : 200);
 });
@@ -121,6 +229,23 @@ auth.MapPost("/logout", (HttpContext context) =>
 
 app.Run();
 
+IResult CartResponse(HttpContext context) => Results.Ok(new
+{
+	cart = store.ReadCart(Current(context).UserId),
+	today = Today().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+});
+
+PasswordVerificationResult VerifyPassword(Account? account, string email, string password) =>
+	account?.LegacySalt is { } salt
+		? VerifyLegacy(password, salt, account.PasswordHash)
+		: passwords.VerifyHashedPassword(email, account?.PasswordHash ?? dummyPassword, password);
+
+static Session Current(HttpContext context) => (Session)context.Items[typeof(Session)]!;
+
+static DateOnly Today() => DateOnly.FromDateTime(DateTimeOffset.UtcNow.ToOffset(TimeSpan.FromHours(3)).DateTime);
+
+static IResult BadRequest(string message) => Results.BadRequest(new { error = message });
+
 Profile StartSession(HttpContext context, Account account)
 {
 	var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -131,7 +256,7 @@ Profile StartSession(HttpContext context, Account account)
 	settings.MaxAge = TimeSpan.FromSeconds(sessionSeconds);
 	context.Response.Cookies.Append(sessionCookie, token, settings);
 
-	return new Profile(account.Email, account.Role);
+	return store.FindSession(HashToken(token), now)!.Profile;
 }
 
 static string HashToken(string token) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
@@ -149,16 +274,19 @@ static CookieOptions CookieSettings(HttpContext context) => new()
 	Path = "/"
 };
 
-static string? NormalizeEmail(Credentials credentials)
+static string? NormalizeEmail(string? value)
 {
-	var email = credentials.Email?.Trim().ToLowerInvariant();
-
+	var email = value?.Trim().ToLowerInvariant();
 	return email is { Length: > 0 and <= 254 } && new EmailAddressAttribute().IsValid(email) &&
-		credentials.Password is { Length: >= 8 and <= 128 } ? email : null;
+		!email.Any(char.IsWhiteSpace) ? email : null;
 }
 
-static IResult InvalidCredentials() =>
-	Results.BadRequest(new { error = "Укажите корректный email и пароль длиной от 8 до 128 символов." });
+static bool ValidPassword(string? password) => password is { Length: >= 8 and <= 128 };
+
+static bool ValidContact(string? name, string? phone) =>
+	name is { Length: >= 2 and <= 120 } && phone is { Length: <= 32 } &&
+	phone.Count(char.IsAsciiDigit) is >= 7 and <= 15 &&
+	phone.All(character => char.IsAsciiDigit(character) || "+ ()-".Contains(character));
 
 static PasswordVerificationResult VerifyLegacy(string password, byte[] salt, string hash)
 {
@@ -170,4 +298,9 @@ static PasswordVerificationResult VerifyLegacy(string password, byte[] salt, str
 		: PasswordVerificationResult.Failed;
 }
 
-sealed record Credentials(string? Email, string? Password);
+sealed record Credentials(string? Email, string? Password, string? FullName, string? Phone);
+sealed record ServiceSelection(string? Slug);
+sealed record ReviewInput(int Rating, string? Comment);
+sealed record Delivery(string? Address, string? DeliveryDate, Guid RequestKey);
+sealed record ProfileInput(string? Email, string? FullName, string? Phone, string? DefaultAddress);
+sealed record PasswordInput(string? CurrentPassword, string? NewPassword);

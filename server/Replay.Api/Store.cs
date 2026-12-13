@@ -1,6 +1,6 @@
 using Microsoft.Data.Sqlite;
 
-sealed class Store
+sealed partial class Store
 {
 	private readonly string connectionString;
 
@@ -80,12 +80,17 @@ sealed class Store
 		using var legacy = Command(connection, "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'accounts'");
 		legacy.Transaction = transaction;
 
-		if (legacy.ExecuteScalar() is not null)
+		InitializeWorkshop(connection, transaction);
+
+		using var imported = Command(connection, "SELECT 1 FROM SchemaChanges WHERE Name = 'legacy-accounts'");
+		imported.Transaction = transaction;
+		if (legacy.ExecuteScalar() is not null && imported.ExecuteScalar() is null)
 		{
 			using var import = Command(connection, """
 				INSERT OR IGNORE INTO Users (Email, PasswordHash, LegacySalt, RoleId)
 				SELECT email, hex(password_hash), salt, (SELECT Id FROM Roles WHERE Name = 'customer')
-				FROM accounts
+				FROM accounts;
+				INSERT INTO SchemaChanges VALUES ('legacy-accounts');
 				""");
 			import.Transaction = transaction;
 			import.ExecuteNonQuery();
@@ -98,8 +103,10 @@ sealed class Store
 	{
 		using var connection = Open();
 		using var command = Command(connection, """
-			SELECT Id, Name, Category, Description, DurationMinutes, Price, Image
-			FROM Services ORDER BY SortOrder, Id
+			SELECT c.Slug, s.Name, k.Name, s.Description, s.DurationMinutes, s.Price, s.Image
+			FROM Services s JOIN ServiceCatalog c ON c.ServiceId = s.Id
+			JOIN Categories k ON k.Name = c.CategoryName
+			ORDER BY s.SortOrder, c.Slug
 			""");
 		using var rows = command.ExecuteReader();
 		var services = new List<Service>();
@@ -128,14 +135,14 @@ sealed class Store
 			: null;
 	}
 
-	public bool Register(string email, string hash)
+	public bool Register(string email, string hash, string fullName, string phone)
 	{
 		using var connection = Open();
 		using var command = Command(connection, """
-			INSERT INTO Users (Email, PasswordHash, RoleId)
-			VALUES ($email, $hash, (SELECT Id FROM Roles WHERE Name = 'customer'))
+			INSERT INTO Users (Email, PasswordHash, RoleId, FullName, Phone)
+			SELECT $email, $hash, r.Id, $name, $phone FROM Roles r WHERE r.Name = 'customer'
 			ON CONFLICT (Email) DO NOTHING
-			""", ("$email", email), ("$hash", hash));
+			""", ("$email", email), ("$hash", hash), ("$name", fullName), ("$phone", phone));
 
 		return command.ExecuteNonQuery() == 1;
 	}
@@ -150,17 +157,17 @@ sealed class Store
 		command.ExecuteNonQuery();
 	}
 
-	public Profile? FindSession(string tokenHash, long now)
+	public Session? FindSession(string tokenHash, long now)
 	{
 		using var connection = Open();
 		using var command = Command(connection, """
-			SELECT u.Email, r.Name FROM AuthSessions s
+			SELECT u.Id, u.Email, r.Name, u.FullName, u.Phone, u.DefaultAddress FROM AuthSessions s
 			JOIN Users u ON u.Id = s.UserId JOIN Roles r ON r.Id = u.RoleId
 			WHERE s.TokenHash = $token AND s.ExpiresAt > $now
 			""", ("$token", tokenHash), ("$now", now));
 		using var row = command.ExecuteReader();
 
-		return row.Read() ? new Profile(row.GetString(0), row.GetString(1)) : null;
+		return row.Read() ? new Session(row.GetInt64(0), ReadProfile(row)) : null;
 	}
 
 	public void CreateSession(long userId, string tokenHash, string? previous, long now, long expires)
@@ -210,5 +217,6 @@ sealed class Store
 }
 
 sealed record Account(long Id, string Email, string Role, string PasswordHash, byte[]? LegacySalt);
-sealed record Profile(string Email, string Role);
-sealed record Service(string Id, string Name, string Category, string Description, int DurationMinutes, int Price, string Image);
+sealed record Profile(string Email, string Role, string FullName, string Phone, string DefaultAddress);
+sealed record Session(long UserId, Profile Profile);
+sealed record Service(string Slug, string Name, string Category, string Description, int DurationMinutes, int Price, string Image);

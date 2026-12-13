@@ -1,18 +1,24 @@
-async function fetchApi(path, { method, body, signal, fallback }) {
+export async function fetchApi(path, { method, body, signal, fallback = 'Не удалось выполнить запрос. Попробуйте ещё раз.' } = {}) {
 	const timeout = AbortSignal.timeout(10000)
-	const response = await fetch('/api/' + path, {
-		method,
-		signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-		...(body !== undefined && {
-			headers: { 'Content-Type': 'application/json' },
-			body: JSON.stringify(body),
-		}),
-	})
+	let response
+
+	try {
+		response = await fetch('/api/' + path, {
+			method,
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+			...(body !== undefined && {
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify(body),
+			}),
+		})
+	} catch {
+		throw new Error(fallback)
+	}
 
 	if (path === 'auth/session' && response.status === 401) return { user: null }
 
-	const data = response.headers.get('Content-Type')?.includes('json') ? await response.json() : null
-	if (!response.ok || data === null) throw new Error(data?.error ?? fallback)
+	const data = response.headers.get('Content-Type')?.includes('json') ? await response.json().catch(() => null) : null
+	if (!response.ok || data === null) throw new Error(data?.error ?? (response.status === 401 ? 'Войдите в аккаунт снова.' : fallback))
 
 	return data
 }
@@ -20,7 +26,7 @@ async function fetchApi(path, { method, body, signal, fallback }) {
 export async function requestServices(signal) {
 	const services = await fetchApi('services', { signal, fallback: 'Не удалось загрузить услуги.' })
 	const valid = Array.isArray(services) && services.every((service) =>
-		service && typeof service.id === 'string' && typeof service.name === 'string' &&
+		service && typeof service.slug === 'string' && typeof service.name === 'string' &&
 		typeof service.category === 'string' && typeof service.description === 'string' &&
 		typeof service.image === 'string' && Number.isSafeInteger(service.durationMinutes) &&
 		service.durationMinutes > 0 && Number.isSafeInteger(service.price) && service.price >= 0)

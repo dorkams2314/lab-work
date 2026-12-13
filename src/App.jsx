@@ -1,21 +1,23 @@
 import { Fragment, useContext, useEffect, useState } from 'react'
-import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import { AccountForm, Dashboard } from './Account.jsx'
 import { requestAccount, requestServices } from './api.js'
-import { CartContext, ThemeContext, formatPrice } from './shop.js'
+import { CartContext, ThemeContext } from './shop.js'
+import { CartPage, CartProvider } from './Cart.jsx'
+import { ServiceReviews } from './Reviews.jsx'
 import ServiceCard from './ServiceCard.jsx'
 import './App.css'
 
 const featuredStorageKey = 'replay:last-featured-service'
-let previousFeaturedId
+let previousFeaturedSlug
 
 try {
-	previousFeaturedId = localStorage.getItem(featuredStorageKey)
+	previousFeaturedSlug = localStorage.getItem(featuredStorageKey)
 } catch {
 	// the showcase still works without storage
 }
 
-function shuffleServices(services, previousId) {
+function shuffleServices(services, previousSlug) {
 	const order = [...services]
 
 	for (let index = order.length - 1; index > 0; index--) {
@@ -25,7 +27,7 @@ function shuffleServices(services, previousId) {
 		order[swapIndex] = product
 	}
 
-	if (order[0].id === previousId) {
+	if (order[0].slug === previousSlug) {
 		order.push(order.shift())
 	}
 
@@ -34,7 +36,7 @@ function shuffleServices(services, previousId) {
 
 function FeaturedService({ services }) {
 	const [slide, setSlide] = useState(() => ({
-		order: shuffleServices(services, previousFeaturedId),
+		order: shuffleServices(services, previousFeaturedSlug),
 		index: 0,
 		previous: null,
 	}))
@@ -44,9 +46,9 @@ function FeaturedService({ services }) {
 
 	useEffect(() => {
 		try {
-			localStorage.setItem(featuredStorageKey, product.id)
+			localStorage.setItem(featuredStorageKey, product.slug)
 		} catch {}
-	}, [product.id])
+	}, [product.slug])
 
 	useEffect(() => {
 		if (paused || services.length < 2) return
@@ -57,7 +59,7 @@ function FeaturedService({ services }) {
 			if (nextIndex < slide.order.length) {
 				setSlide({ order: slide.order, index: nextIndex, previous: product })
 			} else {
-				setSlide({ order: shuffleServices(services, product.id), index: 0, previous: product })
+				setSlide({ order: shuffleServices(services, product.slug), index: 0, previous: product })
 			}
 		}, 7000)
 
@@ -70,7 +72,7 @@ function FeaturedService({ services }) {
 				const outgoing = item !== product
 
 				return (
-					<Fragment key={item.id}>
+					<Fragment key={item.slug}>
 						{!outgoing && <div className="hero-scanline" aria-hidden="true" />}
 						<img
 							className="hero-product-image"
@@ -88,7 +90,7 @@ function FeaturedService({ services }) {
 			<figcaption>
 				<div className="hero-product-labels">
 					{visibleProducts.map((item) => (
-						<div key={item.id} className="hero-product-label" aria-hidden={item !== product}>
+						<div key={item.slug} className="hero-product-label" aria-hidden={item !== product}>
 							<span>{item.name}</span>
 							<span className="hero-product-category">{item.category}</span>
 						</div>
@@ -107,9 +109,10 @@ function FeaturedService({ services }) {
 	)
 }
 
-function Catalog({ services, error, retry }) {
-	const { quantities, addToCart } = useContext(CartContext)
-	const navigate = useNavigate()
+function Catalog({ services, error, retry, account }) {
+	const [category, setCategory] = useState('')
+	const categories = [...new Set(services?.map((service) => service.category))]
+	const visible = category ? services?.filter((service) => service.category === category) : services
 
 	return (
 		<>
@@ -128,6 +131,14 @@ function Catalog({ services, error, retry }) {
 			<section className="catalog" id="catalog" aria-labelledby="catalog-title" aria-busy={!services && !error}>
 				<div className="catalog-heading">
 					<h2 id="catalog-title">Услуги мастерской</h2>
+					{categories.length > 0 && (
+						<label className="category-filter">Категория
+							<select value={category} onChange={(event) => setCategory(event.target.value)}>
+								<option value="">Все услуги</option>
+								{categories.map((name) => <option key={name}>{name}</option>)}
+							</select>
+						</label>
+					)}
 				</div>
 
 				{error ? (
@@ -141,17 +152,7 @@ function Catalog({ services, error, retry }) {
 					<p className="catalog-status">Услуг пока нет.</p>
 				) : (
 					<div className="product-grid">
-						{services.map((service) => (
-							<ServiceCard
-								key={service.id}
-								{...service}
-								quantity={quantities[service.id] ?? 0}
-								onAdd={() => {
-									addToCart(service.id)
-									navigate('/cart')
-								}}
-							/>
-						))}
+						{visible.map((service) => <ServiceTile key={service.slug} service={service} account={account} />)}
 					</div>
 				)}
 			</section>
@@ -159,49 +160,70 @@ function Catalog({ services, error, retry }) {
 	)
 }
 
-function CartPage() {
-	const { lines, totalPrice, removeFromCart } = useContext(CartContext)
+// use the public service URL and the server-owned cart across pages
+function ServiceTile({ service, account, detail = false }) {
+	const { cart, change, resource, action } = useContext(CartContext)
+	const navigate = useNavigate()
+	const { pathname } = useLocation()
+	const quantity = cart?.lines.find((line) => line.slug === service.slug)?.quantity ?? 0
+
+	async function add() {
+		if (!account) {
+			navigate('/login', { state: { returnTo: pathname } })
+			return
+		}
+
+		if (await change('add', service.slug)) navigate('/cart')
+	}
 
 	return (
-		<section className="route-page" aria-labelledby="cart-title">
-			<div className="route-heading">
-				<h1 id="cart-title">Корзина</h1>
-				<Link to="/">Вернуться к услугам ↗</Link>
-			</div>
+		<ServiceCard
+			{...service}
+			detail={detail}
+			quantity={quantity}
+			pending={account === undefined || Boolean(account && !cart && !resource.error) || action.pending}
+			disabled={account === undefined || Boolean(account && !cart)}
+			onAdd={add}
+		/>
+	)
+}
 
-			{lines.length ? (
-				<>
-					<ul className="cart-list">
-						{lines.map(({ id, name, image, price, quantity }) => (
-							<li key={id} className="cart-line">
-								<div className="cart-photo">
-									<img src={`${import.meta.env.BASE_URL}services/${image}.webp`} alt="" width="100" height="80" />
-								</div>
-								<div>
-									<h2>{name}</h2>
-									<p>{quantity} шт. × {formatPrice(price)}</p>
-								</div>
-								<strong>{formatPrice(price * quantity)}</strong>
-								<button type="button" className="quiet-button" onClick={() => removeFromCart(id)} aria-label={`Удалить ${name}`}>
-									Удалить
-								</button>
-							</li>
-						))}
-					</ul>
-					<div className="cart-total"><span>Итого</span><strong aria-live="polite">{formatPrice(totalPrice)}</strong></div>
-				</>
-			) : (
-				<div className="empty-cart">
-					<p>В корзине пока нет услуг.</p>
-					<Link className="action-button" to="/">Перейти в каталог</Link>
-				</div>
-			)}
-		</section>
+function ServicePage({ services, error, retry, account, sessionError }) {
+	const { slug } = useParams()
+	const { action, resource } = useContext(CartContext)
+
+	if (error) return <div className="catalog-status"><p role="alert">{error}</p><button className="quiet-button" onClick={retry}>Повторить</button></div>
+	if (!services) return <p className="catalog-status" role="status">Загружаем услугу…</p>
+
+	const service = services.find((item) => item.slug === slug)
+	if (!service) return <div className="route-page"><h1>Услуга не найдена</h1><Link to="/">В каталог ↗</Link></div>
+
+	return (
+		<div className="route-page">
+			<div className="route-heading"><h1>Услуга мастерской</h1><Link to="/">Вернуться в каталог ↗</Link></div>
+			<div className="service-detail"><ServiceTile service={service} account={account} detail /></div>
+			{action.error && <p className="account-error" role="alert">{action.error}</p>}
+			{resource.error && <div className="catalog-status"><p role="alert">{resource.error}</p><button className="quiet-button" onClick={resource.retry}>Повторить загрузку корзины</button></div>}
+			<ServiceReviews key={slug} slug={slug} account={account} sessionError={sessionError} />
+		</div>
+	)
+}
+
+function CatalogRoute({ sessionError, ...props }) {
+	const { action, resource } = useContext(CartContext)
+
+	return (
+		<>
+			{sessionError && <p className="catalog-status account-error" role="alert">Не удалось проверить сеанс. <Link to="/login">Войти ↗</Link></p>}
+			{action.error && <p className="catalog-status account-error" role="alert">{action.error}</p>}
+			{resource.error && <div className="catalog-status"><p role="alert">{resource.error}</p><button className="quiet-button" onClick={resource.retry}>Повторить загрузку корзины</button></div>}
+			<Catalog {...props} />
+		</>
 	)
 }
 
 function SiteHeader({ account }) {
-	const { totalQuantity } = useContext(CartContext)
+	const { cart } = useContext(CartContext)
 	const { theme, toggleTheme } = useContext(ThemeContext)
 
 	return (
@@ -213,7 +235,7 @@ function SiteHeader({ account }) {
 			<nav className="site-nav" aria-label="Основное меню">
 				<NavLink to="/" end>Каталог</NavLink>
 				<NavLink className="cart" to="/cart">
-					Корзина <output aria-label="Всего товаров в корзине">{totalQuantity}</output>
+					Корзина <output aria-label="Всего товаров в корзине">{cart?.totalQuantity ?? 0}</output>
 				</NavLink>
 				{account ? (
 					<NavLink to="/dashboard">Кабинет</NavLink>
@@ -233,6 +255,7 @@ function SiteHeader({ account }) {
 
 function Shop({ services, catalogError, retryCatalog }) {
 	const [account, setAccount] = useState(undefined)
+	const [cartSession, setCartSession] = useState(0)
 	const [sessionError, setSessionError] = useState(false)
 	const [sessionAttempt, setSessionAttempt] = useState(0)
 	const { pathname } = useLocation()
@@ -256,38 +279,46 @@ function Shop({ services, catalogError, retryCatalog }) {
 		return () => controller.abort()
 	}, [sessionAttempt])
 
+	function signIn(user) {
+		setSessionError(false)
+		setCartSession((value) => value + 1)
+		setAccount(user)
+	}
+
 	return (
-		<div className="shell">
-			<SiteHeader account={account} />
-			<main>
-				<Routes>
-					<Route path="/" element={<Catalog services={services} error={catalogError} retry={retryCatalog} />} />
-					<Route path="/cart" element={<CartPage />} />
-					<Route path="/login" element={account === undefined ? <p role="status">Проверяем сеанс…</p> : <AccountForm key="login" account={account} onSignIn={setAccount} />} />
-					<Route path="/register" element={account === undefined ? <p role="status">Проверяем сеанс…</p> : <AccountForm key="register" register account={account} onSignIn={setAccount} />} />
-					<Route path="/dashboard" element={sessionError && !account ? (
-						<div className="route-page catalog-status">
-							<p role="alert">Не удалось проверить сеанс.</p>
-							<button className="quiet-button" type="button" onClick={() => {
-								setSessionError(false)
-								setAccount(undefined)
-								setSessionAttempt((attempt) => attempt + 1)
-							}}>Повторить</button>
-						</div>
-					) : <Dashboard account={account} onSignOut={setAccount} />} />
-					<Route path="*" element={<div className="route-page"><h1>Страница не найдена</h1><Link to="/">В каталог ↗</Link></div>} />
-				</Routes>
-			</main>
-			<footer className="footer">
-				<span>◀◀ REPLAY</span>
-				<a href="#">Наверх ↑</a>
-			</footer>
-		</div>
+		<CartProvider key={cartSession} account={account}>
+			<div className="shell">
+				<SiteHeader account={account} />
+				<main>
+					<Routes>
+						<Route path="/" element={<CatalogRoute services={services} error={catalogError} retry={retryCatalog} account={account} sessionError={sessionError} />} />
+						<Route path="/services/:slug" element={<ServicePage services={services} error={catalogError} retry={retryCatalog} account={account} sessionError={sessionError} />} />
+						<Route path="/cart" element={<CartPage account={account} sessionError={sessionError} />} />
+						<Route path="/login" element={account === undefined ? <p role="status">Проверяем сеанс…</p> : <AccountForm key="login" account={account} onSignIn={signIn} />} />
+						<Route path="/register" element={account === undefined ? <p role="status">Проверяем сеанс…</p> : <AccountForm key="register" register account={account} onSignIn={signIn} />} />
+						<Route path="/dashboard" element={sessionError && !account ? (
+							<div className="route-page catalog-status">
+								<p role="alert">Не удалось проверить сеанс.</p>
+								<button className="quiet-button" type="button" onClick={() => {
+									setSessionError(false)
+									setAccount(undefined)
+									setSessionAttempt((attempt) => attempt + 1)
+								}}>Повторить</button>
+							</div>
+						) : <Dashboard account={account} onUpdate={setAccount} />} />
+						<Route path="*" element={<div className="route-page"><h1>Страница не найдена</h1><Link to="/">В каталог ↗</Link></div>} />
+					</Routes>
+				</main>
+				<footer className="footer">
+					<span>◀◀ REPLAY</span>
+					<a href="#">Наверх ↑</a>
+				</footer>
+			</div>
+		</CartProvider>
 	)
 }
 
 export default function App() {
-	const [quantities, setQuantities] = useState({})
 	const [services, setServices] = useState(null)
 	const [catalogError, setCatalogError] = useState('')
 	const [catalogAttempt, setCatalogAttempt] = useState(0)
@@ -328,29 +359,10 @@ export default function App() {
 		setCatalogAttempt((attempt) => attempt + 1)
 	}
 
-	const lines = (services ?? [])
-		.filter(({ id }) => quantities[id] > 0)
-		.map((product) => ({ ...product, quantity: quantities[product.id] }))
-	const totalQuantity = lines.reduce((total, { quantity }) => total + quantity, 0)
-	const totalPrice = lines.reduce((total, { price, quantity }) => total + price * quantity, 0)
-
-	function addToCart(id) {
-		setQuantities((current) => ({
-			...current,
-			[id]: (current[id] ?? 0) + 1,
-		}))
-	}
-
-	function removeFromCart(id) {
-		setQuantities(({ [id]: _removed, ...remaining }) => remaining)
-	}
-
 	return (
 		<BrowserRouter>
 			<ThemeContext value={{ theme, toggleTheme: () => setTheme((current) => current === 'light' ? 'dark' : 'light') }}>
-				<CartContext value={{ quantities, lines, totalQuantity, totalPrice, addToCart, removeFromCart }}>
-					<Shop services={services} catalogError={catalogError} retryCatalog={retryCatalog} />
-				</CartContext>
+				<Shop services={services} catalogError={catalogError} retryCatalog={retryCatalog} />
 			</ThemeContext>
 		</BrowserRouter>
 	)

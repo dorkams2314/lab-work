@@ -674,3 +674,109 @@
 	font-size: 13px;
 	font-weight: 400;
 }
+
+.category-filter {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: 8px;
+	font-size: 14px;
+}
+
+.category-filter select,
+.account-form select,
+.account-form textarea {
+	border: 1px solid currentColor;
+	padding: 9px;
+	font: inherit;
+	color: var(--ink);
+	background: var(--page);
+}
+
+.reviews-link,
+.workshop-panel a {
+	color: var(--accent);
+	text-decoration: underline;
+	text-underline-offset: 3px;
+}
+
+.reviews-link {
+	margin-top: 12px;
+	font-size: 13px;
+	font-weight: 700;
+}
+
+.product-actions button:disabled,
+.quiet-button:disabled {
+	cursor: wait;
+	opacity: .65;
+}
+
+.workshop-columns {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	align-items: start;
+	gap: 22px;
+}
+
+.workshop-panel {
+	margin-top: 28px;
+	padding: clamp(16px, 3vw, 26px);
+	border: 1px solid currentColor;
+	background: var(--surface);
+	overflow-wrap: anywhere;
+}
+
+.workshop-panel > h2 {
+	margin-bottom: 14px;
+}
+
+.workshop-list {
+	display: grid;
+	gap: 12px;
+	padding: 0;
+	margin: 0;
+	list-style: none;
+}
+
+.workshop-list > li {
+	padding: 12px 0;
+	border-top: 1px solid currentColor;
+}
+
+.workshop-list > li > span {
+	margin-inline-start: 12px;
+	color: var(--accent);
+	font-weight: 700;
+}
+
+.workshop-list p {
+	margin-top: 6px;
+	white-space: pre-wrap;
+}
+
+.workshop-panel .account-form,
+.checkout-form {
+	max-width: 580px;
+}
+
+.checkout-start,
+.service-detail {
+	margin-top: 16px;
+}
+
+.service-detail {
+	max-width: 720px;
+}
+
+@media (max-width: 650px) {
+	.workshop-columns {
+		grid-template-columns: 1fr;
+	}
+}
+
+.checkout-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 8px;
+}

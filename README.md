@@ -1,6 +1,6 @@
 # Replay Workshop
 
-A React storefront for retro-tech repair services with an ASP.NET Core API and SQLite. The API serves the catalog, validates registration and login, and manages authenticated sessions.
+A React storefront for retro-tech repair services with an ASP.NET Core API and SQLite. The API serves the catalog, validates registration and login, and manages authenticated sessions, and stores each customer’s cart, delivery orders, and reviews.
 
 ## Run locally
 
@@ -17,9 +17,13 @@ npm run dev
 
 Open the URL Vite prints. To preview the build, use `npm run build` and `npm run preview` with the API still running.
 
-SQLite initializes and seeds the catalog in `.replay-data/accounts.sqlite`. Set `REPLAY_DB_PATH` to use another database file. Lab 2 accounts keep their existing passwords. The API upgrades their password hashes on the first successful login. Sign in again to start a Lab 3 session.
+SQLite initializes and seeds the catalog in `.replay-data/accounts.sqlite`. Set `REPLAY_DB_PATH` to use another database file. Lab 2 accounts keep their existing passwords. The API upgrades their password hashes on the first successful login. Existing accounts can fill in their new contact fields in the dashboard.
 
-The schema contains `Users`, `Roles`, `Services`, `Appointments`, and `Payments`. The app uses the first three for accounts and the catalog. Appointment scheduling and payment processing are outside the current storefront workflow.
+## Lab 4 workflow
+
+Sign in to add services to your private cart or post reviews. Anyone can read reviews. At checkout, select a delivery date and provide an address, which can default to the address in your profile. The API validates the date in Moscow time, stores the order and its prices in one transaction, and clears your cart. The dashboard shows orders and lets you update your contact details and password.
+
+Catalog categories, cart lines, review authors, and order totals are resolved with SQLite joins. The browser uses public service slugs and order references. The API identifies the owner from the sign-in cookie.
 
 ## Workshop photography
 
